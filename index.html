@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>وين أشوفه؟</title>
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#111318;color:#eee}
+  main{max-width:640px;margin:auto;padding:16px}
+  form{display:flex;gap:8px;margin:12px 0}
+  input{flex:1;min-width:0;padding:12px;border-radius:10px;border:1px solid #444;background:#1c1f27;color:#eee;font-size:16px}
+  button,a.btn{padding:10px 14px;border:0;border-radius:10px;background:#4f7cff;color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+  .card{display:flex;gap:12px;background:#1c1f27;border-radius:12px;padding:12px;margin:10px 0}
+  .card img{width:80px;height:120px;object-fit:cover;border-radius:8px;background:#333}
+  .tag{display:inline-block;padding:4px 10px;border-radius:20px;margin:0 0 6px 6px;font-size:13px;background:#333}
+  .netflix{background:#b20710}.apple{background:#555}.stc{background:#4f008c}
+  .muted{color:#999;font-size:13px}
+  h3{margin:0 0 6px}
+</style>
+</head>
+<body>
+<main>
+  <h1>وين أشوفه؟</h1>
+  <details id="setup">
+    <summary>إعداد المفتاح (مرة واحدة)</summary>
+    <p class="muted">سجّل في themoviedb.org ثم من الإعدادات اختر API، وانسخ المفتاح هنا. يُحفظ في متصفحك.</p>
+    <form id="keyForm"><input id="key" type="password" placeholder="مفتاح TMDB"><button>حفظ</button></form>
+  </details>
+  <form id="searchForm"><input id="q" type="search" placeholder="اسم الفيلم أو المسلسل"><button>ابحث</button></form>
+  <p id="status" class="muted"></p>
+  <div id="results"></div>
+  <p class="muted">بيانات التوفر من JustWatch عبر TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let apiKey = "";
+try { apiKey = localStorage.getItem("tmdbKey") || ""; } catch (e) {}
+$("setup").open = !apiKey;
+
+$("keyForm").onsubmit = e => {
+  e.preventDefault();
+  apiKey = $("key").value.trim();
+  try { localStorage.setItem("tmdbKey", apiKey); } catch (err) {}
+  $("key").value = "";
+  $("setup").open = false;
+  $("status").textContent = "تم حفظ المفتاح";
+};
+
+// يقبل المفتاح القصير (v3) أو الرمز الطويل (v4)
+async function tmdb(path, params = {}) {
+  const url = new URL("https://api.themoviedb.org/3" + path);
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  const options = {};
+  if (apiKey.length > 40) options.headers = { Authorization: "Bearer " + apiKey };
+  else url.searchParams.set("api_key", apiKey);
+  const res = await fetch(url, options);
+  if (!res.ok) throw new Error(res.status === 401 ? "المفتاح غير صحيح" : "خطأ من الخادم: " + res.status);
+  return res.json();
+}
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+// يحدد أي من اشتراكاتك يعرض العمل في السعودية
+function myServices(sa = {}) {
+  const included = [...(sa.flatrate || []), ...(sa.ads || []), ...(sa.free || [])].map(p => p.provider_name);
+  const paid = [...(sa.rent || []), ...(sa.buy || [])].map(p => p.provider_name);
+  const found = [];
+  if (included.some(n => /netflix/i.test(n))) found.push(["Netflix", "netflix"]);
+  if (included.some(n => /apple tv/i.test(n))) found.push(["Apple TV (ضمن الاشتراك)", "apple"]);
+  else if (paid.some(n => /apple tv/i.test(n))) found.push(["Apple TV (شراء أو استئجار)", "apple"]);
+  if (included.some(n => /stc|jawwy/i.test(n))) found.push(["stc tv", "stc"]);
+  return found;
+}
+
+function card(item, services) {
+  const title = item.title || item.name;
+  const original = item.original_title || item.original_name;
+  const year = (item.release_date || item.first_air_date || "").slice(0, 4);
+  const box = el("div", "", "card");
+  const img = el("img");
+  img.alt = "";
+  if (item.poster_path) img.src = "https://image.tmdb.org/t/p/w185" + item.poster_path;
+  const info = el("div");
+  info.append(el("h3", title));
+  info.append(el("div", [item.media_type === "tv" ? "مسلسل" : "فيلم", year, original !== title ? original : ""].filter(Boolean).join(" • "), "muted"));
+  const tags = el("p");
+  if (services === null) tags.append(el("span", "تعذر التحقق", "tag"));
+  else if (!services.length) tags.append(el("span", "لم يظهر في Netflix أو Apple TV", "tag"));
+  else services.forEach(([name, cls]) => tags.append(el("span", name, "tag " + cls)));
+  info.append(tags);
+  const stc = el("a", "ابحث في stc tv (ينسخ الاسم)", "btn");
+  stc.href = "https://www.stctv.com";
+  stc.target = "_blank";
+  stc.rel = "noopener";
+  stc.onclick = () => { navigator.clipboard?.writeText(original || title).catch(() => {}); };
+  info.append(stc);
+  box.append(img, info);
+  return box;
+}
+
+let latest = 0;
+$("searchForm").onsubmit = async e => {
+  e.preventDefault();
+  const query = $("q").value.trim();
+  if (!query) return;
+  if (!apiKey) { $("setup").open = true; $("status").textContent = "أدخل المفتاح أولاً"; return; }
+  const run = ++latest;
+  $("results").replaceChildren();
+  $("status").textContent = "جاري البحث...";
+  try {
+    const data = await tmdb("/search/multi", { query, language: "ar-SA" });
+    const items = data.results.filter(r => r.media_type === "movie" || r.media_type === "tv").slice(0, 8);
+    const cards = await Promise.all(items.map(async item => {
+      try {
+        const p = await tmdb(`/${item.media_type}/${item.id}/watch/providers`);
+        return card(item, myServices(p.results.SA));
+      } catch (err) { return card(item, null); }
+    }));
+    if (run !== latest) return;
+    $("results").replaceChildren(...cards);
+    $("status").textContent = cards.length ? "" : "لا توجد نتائج، جرّب الاسم بالإنجليزي";
+  } catch (err) {
+    if (run === latest) $("status").textContent = err.message === "Failed to fetch" ? "تعذر الاتصال بالإنترنت" : err.message;
+  }
+};
+</script>
+</body>
+</html>
